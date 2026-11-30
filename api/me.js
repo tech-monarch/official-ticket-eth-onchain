@@ -1,6 +1,7 @@
 const bcrypt = require("bcryptjs");
 const { query } = require("./_lib/db");
 const { route, send, fail, body } = require("./_lib/http");
+const { getSettings } = require("./_lib/settings");
 
 module.exports = route(["GET", "PATCH"], { auth: true }, async (req, res, userId) => {
   if (req.method === "PATCH") {
@@ -22,5 +23,10 @@ module.exports = route(["GET", "PATCH"], { auth: true }, async (req, res, userId
   }
   const r = await query("SELECT id, email, name, created_at FROM users WHERE id = $1", [userId]);
   if (!r.rows[0]) return fail(res, 401, "Not signed in");
-  send(res, 200, { user: r.rows[0], testDeposits: process.env.ALLOW_TEST_DEPOSITS === "true" });
+  const st = await getSettings();
+  send(res, 200, {
+    user: Object.assign({}, r.rows[0], { role: req.user.isAdmin ? "admin" : "user" }),
+    testDeposits: process.env.ALLOW_TEST_DEPOSITS === "true",
+    features: { deposits: st.depositsEnabled, withdrawals: st.withdrawalsEnabled, trading: st.tradingEnabled, depositApproval: st.depositApproval, withdrawApproval: st.withdrawApproval, autoBelow: st.autoBelow }
+  });
 });

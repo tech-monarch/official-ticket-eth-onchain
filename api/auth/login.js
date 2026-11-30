@@ -17,7 +17,7 @@ module.exports = route(["POST"], {}, async (req, res) => {
   const recent = await query("SELECT count(*)::int AS n FROM login_attempts WHERE key = $1", [key]);
   if (recent.rows[0].n >= 8) return fail(res, 429, "Too many attempts. Try again in a few minutes.");
 
-  const r = await query("SELECT id, email, name, password_hash FROM users WHERE email = $1", [email]);
+  const r = await query("SELECT id, email, name, password_hash, status FROM users WHERE email = $1", [email]);
   const u = r.rows[0];
   const ok = await bcrypt.compare(password, u ? u.password_hash : DUMMY);
   if (!u || !ok) {
@@ -25,6 +25,7 @@ module.exports = route(["POST"], {}, async (req, res) => {
     return fail(res, 401, "Incorrect email or password.");
   }
   await query("DELETE FROM login_attempts WHERE key = $1", [key]);
+  if (u.status === "suspended") return fail(res, 403, "Your account is suspended. Please contact support.");
   setSession(res, u.id);
   send(res, 200, { user: { id: u.id, email: u.email, name: u.name } });
 });

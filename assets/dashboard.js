@@ -10,7 +10,7 @@
   var page = doc.body.getAttribute("data-page");
   var main = doc.getElementById("db-main");
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-  var S = { demo: false, user: null, testDeposits: false, coins: [], byId: {}, data: null };
+  var S = { demo: false, user: null, testDeposits: false, features: {}, wallets: [], coins: [], byId: {}, data: null };
   var COLORS = ["#3f6bf2", "#2fd08b", "#f5a524", "#a06bf5", "#14b8a6", "#ef6b6b", "#8a94a8"];
 
   /* ---------- tiny helpers ---------- */
@@ -50,6 +50,16 @@
       nextId: 7
     };
     dsave(d); return d;
+  }
+  /* Deposit addresses the admin manages. In demo mode they live in localStorage and are shared with admin.html. All fake on purpose. */
+  var WKEY = "rk:demo:wallets";
+  function dwallets() {
+    try { var w = JSON.parse(localStorage.getItem(WKEY)); if (Array.isArray(w)) return w; } catch (e) {}
+    var iso = new Date().toISOString();
+    var seed = [["bitcoin", "BTC", "Bitcoin", "DEMO-BTC-7f3a9c21d4e8b05a6c1f", ""], ["ethereum", "ETH", "Ethereum (ERC-20)", "DEMO-ETH-2b81e04c9a7d35f6e0b2", ""], ["solana", "SOL", "Solana", "DEMO-SOL-c40d1f98a3e27b6504ad", ""], ["ripple", "XRP", "XRP Ledger", "DEMO-XRP-91e5a7c3d20b48f6a1c9", "104529"], ["tether", "USDT", "Ethereum (ERC-20)", "DEMO-USDT-5d2c8e41b9f07a3c6e18", ""]]
+      .map(function (x, i) { return { id: i + 1, asset_id: x[0], symbol: x[1], network: x[2], address: x[3], memo: x[4], label: "Demo wallet", active: true, created_at: iso, updated_at: iso }; });
+    try { localStorage.setItem(WKEY, JSON.stringify(seed)); } catch (e) {}
+    return seed;
   }
   function dload() { try { var d = JSON.parse(localStorage.getItem(DKEY)); if (d && d.balances) return d; } catch (e) {} return dseed(); }
   function dsave(d) { try { localStorage.setItem(DKEY, JSON.stringify(d)); } catch (e) {} }
@@ -118,7 +128,8 @@
     });
   }
   var Api = {
-    me: function () { return req("GET", "/api/me", null, function () { return { user: dload().user, testDeposits: true }; }); },
+    me: function () { return req("GET", "/api/me", null, function () { var u = dload().user; return { user: { id: u.id, name: u.name, email: u.email, role: "admin" }, testDeposits: true, features: {} }; }); },
+    wallets: function () { return req("GET", "/api/wallets", null, function () { return { wallets: dwallets().filter(function (w) { return w.active; }) }; }); },
     saveName: function (name) { return req("PATCH", "/api/me", { name: name }, function () { var d = dload(); d.user.name = name; dsave(d); return { user: d.user }; }); },
     savePassword: function (cur, nw) { return req("PATCH", "/api/me", { currentPassword: cur, newPassword: nw }, function () { return {}; }); },
     portfolio: function () { return req("GET", "/api/portfolio", null, function () { var b = dload().balances; return { balances: Object.keys(b).filter(function (k) { return b[k].amount > 0; }).map(function (k) { return { id: k, symbol: b[k].symbol, amount: b[k].amount }; }) }; }); },
@@ -243,7 +254,7 @@
       var cashTx = x.type === "deposit" || x.type === "withdraw", fiat = cashTx && x.asset_id === "usd";
       var mm = cashTx && x.method ? (x.type === "withdraw" ? WMETHODS : METHODS)[x.method] || WMETHODS[x.method] : null;
       var label = (fiat ? "USD" : String(x.symbol).toUpperCase()) + (mm ? " · " + mm.name.split(" (")[0] : "");
-      return el("tr", {}, [td(el("span", { class: "db-pill " + x.type, text: x.type })), td(label), td(fiat ? "-" : RK.fmt.qty(num(x.amount)), true), td(fiat ? "-" : usd(num(x.price_usd)), true), td(usd(num(x.total_usd)), true), td(when(x.created_at)), td(el("span", { class: "db-pill", text: x.status }))]);
+      return el("tr", {}, [td(el("span", { class: "db-pill " + x.type, text: x.type })), td(label), td(fiat ? "-" : RK.fmt.qty(num(x.amount)), true), td(fiat ? "-" : usd(num(x.price_usd)), true), td(usd(num(x.total_usd)), true), td(when(x.created_at)), td(el("span", { class: "db-pill st-" + x.status, text: x.status, title: x.review_note || false }))]);
     }));
   }
   function empty(msg, actions) { return t("div", "db-empty", [el("p", { text: msg }), actions ? t("div", "", actions) : null]); }
@@ -254,6 +265,8 @@
   pages.overview = function (d, m) {
     var big = el("span", { text: usd(0) }), recent = d.txs.slice(0, 5);
     main.appendChild(t("div", "db-toolbar", [t("div", "", [el("h2", { text: "Welcome back, " + String(S.user.name).split(" ")[0] }), el("p", { class: "db-msg", text: "Here is how your portfolio is doing." })])]));
+    var waiting = d.txs.filter(function (x) { return x.status === "pending"; }).length;
+    if (waiting) main.appendChild(t("div", "db-note", [waiting + (waiting === 1 ? " request is" : " requests are") + " waiting for approval. You can follow " + (waiting === 1 ? "it" : "them") + " on the Transactions page."]));
     main.firstChild.querySelector("h2").style.cssText = "font-size:1.5rem;font-weight:500;letter-spacing:-.02em";
     main.firstChild.querySelector("p").style.color = "var(--rk-muted)";
     main.appendChild(t("div", "db-grid-stats", [
@@ -410,18 +423,12 @@
     if (id === "bitcoin") return /^(bc1[a-z0-9]{20,90}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(a);
     return true;
   }
-  /* Clearly fake on purpose (DEMO- prefix) so nobody mistakes it for a real wallet. */
-  function demoAddr(id, sym) {
-    var h = 2166136261, out = "", s = ((S.user && S.user.email) || "") + "|" + id;
-    for (var i = 0; i < 40; i++) { h ^= s.charCodeAt(i % s.length) + i; h = Math.imul(h, 16777619) >>> 0; out += ((h >>> 8) & 15).toString(16); }
-    return "DEMO-" + String(sym).toUpperCase() + "-" + out;
-  }
   function luhn(n) { var sum = 0, alt = false; for (var i = n.length - 1; i >= 0; i--) { var d = +n.charAt(i); if (alt) { d *= 2; if (d > 9) d -= 9; } sum += d; alt = !alt; } return n.length > 0 && sum % 10 === 0; }
   function cardBrand(n) { return /^4/.test(n) ? "Visa" : /^(5[1-5]|222[1-9]|22[3-9]\d|2[3-6]\d\d|27[01]\d|2720)/.test(n) ? "Mastercard" : /^3[47]/.test(n) ? "Amex" : /^6/.test(n) ? "Discover" : "Card"; }
   function moneyFlow(kind) {
     aosOn = false;
     var dep = kind === "deposit", MM = dep ? METHODS : WMETHODS, Word = dep ? "Deposit" : "Withdrawal", word = Word.toLowerCase();
-    var M = model(S.data), step = 1, method = null, amount = 0, asset = null, address = "", det = blankDet(), err = "", busy = false, receipt = null, muted = "color:var(--rk-muted)";
+    var M = model(S.data), step = 1, method = null, amount = 0, asset = null, address = "", det = blankDet(), walletId = null, txid = "", err = "", busy = false, receipt = null, muted = "color:var(--rk-muted)";
     var qs = new URLSearchParams(location.search), host = t("div", "db-flow-host"), sumBody = t("div", "db-sum"), side_ = card(Word + " summary", null, [sumBody]);
     /* Card and bank details live only in this closure: they are checked here and never sent, stored or logged. Only a label and the last 4 characters go to the API. */
     function blankDet() { return { name: "", number: "", exp: "", cvv: "", zip: "", holder: "", bank: "", routing: "", account: "", swift: "", iban: "" }; }
@@ -461,10 +468,14 @@
     function sumRow(k, v, strong) { return t("div", "db-sum-row" + (strong ? " strong" : ""), [el("span", { text: k }), el("b", { text: v })]); }
     function reload() { return Api.portfolio().then(function (r) { S.data.balances = r.balances; M = model(S.data); }).catch(function () {}); }
     function list() {
-      return dep ? S.coins.map(function (c) { return { id: c.id, symbol: String(c.symbol).toUpperCase(), name: c.name, image: RK.safeImg(c.image), price: c.current_price, change: c.price_change_percentage_24h || 0, amount: 0 }; })
+      return dep ? S.coins.filter(function (c) { return walletsFor(c.id).length; }).map(function (c) { return { id: c.id, symbol: String(c.symbol).toUpperCase(), name: c.name, image: RK.safeImg(c.image), price: c.current_price, change: c.price_change_percentage_24h || 0, amount: 0 }; })
         : M.holdings.filter(function (h) { return h.price > 0; }).sort(function (a, b) { return b.value - a.value; });
     }
     function info(id) { return list().filter(function (x) { return x.id === id; })[0]; }
+    function walletsFor(id) { return S.wallets.filter(function (w) { return w.asset_id === id; }); }
+    function curWallet() { var ws = asset ? walletsFor(asset) : []; var w = ws.filter(function (x) { return x.id === walletId; })[0] || ws[0] || null; walletId = w ? w.id : null; return w; }
+    function tm() { var x = MM[method].time; return S.demo ? x : x.replace(" (instant in demo)", ""); }
+    function approvalOn() { var f = S.features || {}; return !S.demo && (dep ? f.depositApproval !== "auto" : f.withdrawApproval !== "auto"); }
     function worth() { var a = isCrypto() && info(asset); return a ? amount * a.price : amount; }
     function short(a) { return a.length > 22 ? a.slice(0, 10) + "…" + a.slice(-8) : a; }
     function fillSum() {
@@ -474,13 +485,13 @@
         rows.push(sumRow(dep ? "You send" : "You withdraw", has && a ? RK.fmt.qty(amount) + " " + a.symbol : "-", true));
         rows.push(sumRow("Value (est.)", has && a ? usd(amount * a.price) : "-"));
         if (!dep) rows.push(sumRow("To", address ? short(address) : "-"));
-        rows.push(sumRow(dep ? "Arrives" : "Sent in", method ? MM[method].time : "-"));
+        rows.push(sumRow(dep ? "Arrives" : "Sent in", method ? tm() : "-"));
         if (a && has) rows.push(dep ? sumRow("Credited as USD (est.)", usd(amount * a.price)) : sumRow("Holding after", RK.fmt.qty(Math.max(0, a.amount - amount)) + " " + a.symbol));
         if (a && has && dep) rows.push(sumRow("Cash after deposit", usd(M.cash + amount * a.price)));
       } else {
         rows.push(sumRow("Amount", has ? usd(amount) : "-", true));
         if (step >= 3 && destStr()) rows.push(sumRow(dep ? "Card" : "To", destStr()));
-        rows.push(sumRow(dep ? "Arrives" : "Arrives in your bank", method ? MM[method].time : "-"));
+        rows.push(sumRow(dep ? "Arrives" : "Arrives in your bank", method ? tm() : "-"));
         rows.push(sumRow("Cash balance", usd(M.cash)));
         if (has) rows.push(sumRow("Cash after " + word, usd(M.cash + (dep ? amount : -amount))));
       }
@@ -527,7 +538,7 @@
     function viewDetails() {
       var crypto = isCrypto(), a = crypto ? info(asset) : null, fiatMax = dep ? MAX_USD : Math.min(MAX_USD, Math.floor(M.cash * 100) / 100);
       if (crypto && !list().length) {
-        return card("Withdraw crypto", null, [empty(dep ? "Prices are unavailable right now. Check your connection and try again." : "You do not hold any crypto to withdraw yet.", [dep ? btn("Retry", "", function () { freshPrices().then(function () { M = model(S.data); draw(); }); }) : el("a", { class: "db-btn db-btn-primary", href: "buy.html", text: "Buy crypto" })])]);
+        return card(dep ? "Deposit crypto" : "Withdraw crypto", null, [empty(dep ? "No crypto deposit addresses are available right now. Please pay by card or check back later." : "You do not hold any crypto to withdraw yet.", [dep ? btn("Choose another method", "", function () { step = 1; draw(); }) : el("a", { class: "db-btn db-btn-primary", href: "buy.html", text: "Buy crypto" })])]);
       }
       if (crypto && !a) { asset = list()[0].id; a = info(asset); }
       var inp = el("input", { class: "db-input db-input-lg", id: "f-amt", type: "text", inputmode: "decimal", autocomplete: "off", placeholder: "0", value: amount > 0 ? String(amount) : false });
@@ -542,11 +553,27 @@
         sel.addEventListener("change", function () { asset = sel.value; amount = 0; err = ""; draw(); });
         kids.push(t("div", "db-field", [el("label", { for: "f-asset", text: "Asset" }), sel]));
         if (dep) {
-          var ad = el("input", { class: "db-input db-mono", id: "f-addr", type: "text", readonly: true, value: demoAddr(a.id, a.symbol), "aria-label": "Demo deposit address" });
+          var ws = walletsFor(a.id), w = curWallet(), net = w.network || netName(a), isDemo = /^DEMO-/.test(w.address);
+          if (ws.length > 1) {
+            var nsel = el("select", { class: "db-input", id: "f-net", "aria-label": "Network" });
+            ws.forEach(function (x) { nsel.appendChild(el("option", { value: String(x.id), text: x.network || netName(a) })); });
+            nsel.value = String(w.id);
+            nsel.addEventListener("change", function () { walletId = Number(nsel.value); draw(); });
+            kids.push(t("div", "db-field", [el("label", { for: "f-net", text: "Network" }), nsel]));
+          }
+          var ad = el("input", { class: "db-input db-mono", id: "f-addr", type: "text", readonly: true, value: w.address, "aria-label": "Deposit address" });
           var cp = el("button", { type: "button", class: "db-btn db-btn-sm", text: "Copy" });
-          cp.addEventListener("click", function () { ad.select(); try { navigator.clipboard.writeText(ad.value); toast("Demo address copied"); } catch (e) {} });
-          kids.push(t("div", "db-field", [el("label", { for: "f-addr", text: "Deposit address · " + netName(a) }), t("div", "db-addr", [ad, cp])]));
-          kids.push(t("div", "db-note", ["Demo address: it does not exist on any blockchain. Never send real crypto to it. Enter the amount below to simulate the transfer arriving. It is converted to USD automatically."]));
+          cp.addEventListener("click", function () { ad.select(); try { navigator.clipboard.writeText(ad.value); toast("Address copied"); } catch (e) {} });
+          kids.push(t("div", "db-field", [el("label", { for: "f-addr", text: "Deposit address · " + net }), t("div", "db-addr", [ad, cp])]));
+          if (w.memo) {
+            var mm_ = el("input", { class: "db-input db-mono", id: "f-memo", type: "text", readonly: true, value: w.memo, "aria-label": "Memo or tag" });
+            kids.push(t("div", "db-field", [el("label", { for: "f-memo", text: "Memo / tag (required, include it or the deposit may be lost)" }), mm_]));
+          }
+          kids.push(t("div", "db-note", [isDemo ? "Demo address: it does not exist on any blockchain. Never send real crypto to it. Enter the amount below to simulate the transfer arriving. It is converted to USD automatically."
+            : "Send only " + a.symbol + " on the " + net + " network to this address. Anything else, or the wrong network, can be lost for good. Enter what you sent below. Once our team confirms it, it is converted to USD and added to your balance."]));
+          var tx_ = el("input", { class: "db-input db-mono", id: "f-txid", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "Optional, helps us confirm faster", value: txid || false });
+          tx_.addEventListener("input", function () { txid = tx_.value.trim(); });
+          kids.push(t("div", "db-field", [el("label", { for: "f-txid", text: "Transaction ID (optional)" }), tx_]));
         } else {
           addrInp = el("input", { class: "db-input db-mono", id: "f-addr", type: "text", autocomplete: "off", spellcheck: "false", placeholder: a.id === "ethereum" ? "0x…" : "Paste the destination address", value: address || false });
           kids.push(t("div", "db-field", [el("label", { for: "f-addr", text: "Destination address · " + netName(a) }), addrInp]));
@@ -581,6 +608,7 @@
       form.addEventListener("submit", function (e) {
         e.preventDefault(); update(); if (bad) return;
         if (!(amount > 0)) { warn.appendChild(el("span", { text: "Enter an amount greater than zero." })); return; }
+        if (crypto && dep && txid && !/^(0x)?[A-Za-z0-9]{8,100}$/.test(txid)) { warn.appendChild(el("span", { text: "That transaction ID does not look right." })); return; }
         if (crypto && !dep && !validAddr(a.id, address)) { warn.appendChild(el("span", { text: "That does not look like a valid " + netName(a) + " address." })); return; }
         if (!crypto) {
           if (amount < MIN_USD) { warn.appendChild(el("span", { text: "The minimum " + word + " is $10." })); return; }
@@ -605,7 +633,7 @@
       go.addEventListener("click", function () {
         if (busy) return; busy = true; go.disabled = true; go.textContent = "Processing…"; err = "";
         var p = { type: kind, assetId: crypto ? a.id : "usd", symbol: crypto ? a.symbol : "USD", value: amount, method: method };
-        if (crypto) { p.expectedPrice = a.price; if (!dep) p.address = address; }
+        if (crypto) { p.expectedPrice = a.price; if (!dep) p.address = address; else { var cw = curWallet(); p.walletId = cw ? cw.id : 0; p.txid = txid || undefined; } }
         else { var x = dest(); if (!x) { busy = false; step = 2; err = ""; return draw(); } p.label = x.label; p.last4 = x.last4; }
         Api.trade(p)
           .then(function (r) { receipt = r.transaction; step = 4; det = blankDet(); return reload(); })
@@ -623,26 +651,30 @@
         rows.push(dep ? sumRow("Name on card", det.name.trim()) : sumRow(method === "wire" ? "Beneficiary" : "Account holder", det.holder.trim()));
       }
       if (crypto && !dep) rows.push(sumRow("To", short(address)), sumRow("Network", netName(a)));
-      rows.push(sumRow(dep || !crypto ? "Arrives" : "Sent in", MM[method].time));
+      rows.push(sumRow(dep || !crypto ? "Arrives" : "Sent in", tm()));
       if (crypto && dep) rows.push(sumRow("Credited as USD (est.)", usd(amount * a.price), true), sumRow("Cash after deposit", usd(M.cash + amount * a.price)));
       else if (crypto) rows.push(sumRow("Holding after", RK.fmt.qty(Math.max(0, a.amount - amount)) + " " + a.symbol));
       else rows.push(sumRow("Cash after " + word, usd(M.cash + (dep ? amount : -amount))));
-      var note = dep ? (crypto ? "Demo only: no crypto is received. It is converted to USD at the live price and added to your cash balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Demo only: this adds test money to your USD balance. Your card is not charged and its details are not saved.")
+      var note = approvalOn() ? (dep ? "Your deposit will be credited once our team has reviewed and approved it. " + (crypto ? "It is converted to USD at the live price when approved." : "Your card details are not saved.")
+        : "The amount is held from your balance now and sent once our team approves it. If it is declined, it goes straight back to your balance.") : dep ? (crypto ? "Demo only: no crypto is received. It is converted to USD at the live price and added to your cash balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Demo only: this adds test money to your USD balance. Your card is not charged and its details are not saved.")
         : (crypto ? "Demo only: nothing is sent on-chain. This just removes the amount from your demo balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Demo only: no money is sent to a bank. This just removes the amount from your USD balance. Your bank details are not saved.");
       return card("Review your " + word, null, [t("div", "db-sum", rows), el("p", { class: "db-msg", style: muted + ";margin-top:14px", text: note }), errEl, t("div", "db-actions", [btn("Back", "", function () { step = 2; err = ""; draw(); }), go])]);
     }
     function viewDone() {
       var r = receipt || {}, mm = MM[r.method] || MM[Object.keys(MM)[0]], crypto = r.method === "crypto", sym = String(r.symbol || "").toUpperCase();
       var rows = [sumRow("Reference", "TX-" + String(r.id || "").padStart(6, "0")), sumRow("Type", Word), sumRow("Method", mm.name)];
-      if (crypto) rows.push(sumRow(dep ? "Received" : "Sent", RK.fmt.qty(num(r.amount)) + " " + sym, true), sumRow(dep ? "Credited as USD" : "Value", usd(num(r.total_usd))));
+      if (crypto) rows.push(sumRow(dep ? "Received" : "Sent", RK.fmt.qty(num(r.amount)) + " " + sym, true), sumRow(dep ? (r.status === "pending" ? "Value (est.)" : "Credited as USD") : "Value", usd(num(r.total_usd))));
       else rows.push(sumRow("Amount", usd(num(r.total_usd)), true));
       if (crypto && !dep && r.reference) rows.push(sumRow("To", short(r.reference)));
       if (!crypto && r.reference) rows.push(sumRow(dep ? "Card" : "To", r.reference));
       rows.push(sumRow("Time", when(r.created_at)), sumRow("Cash balance now", usd(M.cash)));
-      var msg = crypto ? (dep ? RK.fmt.qty(num(r.amount)) + " " + sym + " was converted to " + usd(num(r.total_usd)) + " and added to your USD balance." : RK.fmt.qty(num(r.amount)) + " " + sym + " was withdrawn from your balance.")
+      var pend = r.status === "pending";
+      if (pend) rows.splice(rows.length - 1, 0, sumRow("Status", "Pending approval"));
+      var msg = pend ? (dep ? "Thanks. We will credit " + usd(num(r.total_usd)) + " to your USD balance once our team approves it. Follow it on the Transactions page." : usd(num(r.total_usd)) + " is held from your balance while our team reviews it. Follow it on the Transactions page.")
+        : crypto ? (dep ? RK.fmt.qty(num(r.amount)) + " " + sym + " was converted to " + usd(num(r.total_usd)) + " and added to your USD balance." : RK.fmt.qty(num(r.amount)) + " " + sym + " was withdrawn from your balance.")
         : (dep ? usd(num(r.total_usd)) + " was added to your USD balance." : usd(num(r.total_usd)) + " was withdrawn from your USD balance.");
       var again = btn(dep ? "Deposit more" : "Withdraw more", "", function () { step = 1; method = null; asset = null; amount = 0; address = ""; receipt = null; err = ""; draw(); });
-      return t("section", "db-card db-success db-step-in", [checkIcon(), el("h2", { text: Word + " complete" }), el("p", { class: "db-msg", style: muted, text: msg }), t("div", "db-sum", rows),
+      return t("section", "db-card db-success db-step-in", [checkIcon(), el("h2", { text: pend ? (dep ? "Deposit submitted" : "Withdrawal requested") : Word + " complete" }), el("p", { class: "db-msg", style: muted, text: msg }), t("div", "db-sum", rows),
         t("div", "db-actions", [again, el("a", { class: "db-btn", href: "dashboard-transactions.html", text: "View transactions" }), dep ? el("a", { class: "db-btn db-btn-primary", href: "buy.html", text: "Buy crypto" }) : el("a", { class: "db-btn db-btn-primary", href: "dashboard-assets.html", text: "View assets" })])]);
     }
     var sub = el("p", { class: "db-msg", style: muted });
@@ -655,19 +687,28 @@
       if (step === 2) { var f = host.querySelector("#f-amt"); if (f) f.focus({ preventScroll: true }); }
     }
     main.appendChild(t("div", "", [el("h2", { text: dep ? "Deposit funds" : "Withdraw funds", style: "font-size:1.5rem;font-weight:500;letter-spacing:-.02em" }), sub]));
+    var feat = S.features || {};
+    if (canFund() && !S.demo && (dep ? feat.deposits === false : feat.withdrawals === false)) {
+      main.appendChild(card(Word + "s are paused", null, [empty(Word + "s are paused right now. Please check back later.", [el("a", { class: "db-btn", href: "dashboard.html", text: "Back to overview" })])]));
+      return;
+    }
     if (!canFund()) {
       main.appendChild(card(Word + "s are not available yet", null, [empty(Word + "s are turned off on this site. Once a payment provider is connected, this is where you will " + (dep ? "add" : "withdraw") + " money.", [el("a", { class: "db-btn", href: "dashboard.html", text: "Back to overview" })])]));
       return;
     }
     /* Optional prefill: ?method=bank|wire|card|crypto&amount=500&asset=ethereum */
     var pm = qs.get("method"), pa = num(qs.get("amount")), passet = qs.get("asset");
-    if (pm && MM[pm]) {
-      method = pm;
-      if (pm === "crypto") { if (passet && info(passet)) asset = passet; }
-      else if (pa >= MIN_USD && pa <= MAX_USD) amount = Math.round(pa * 100) / 100;
-      step = 2;
-    }
-    main.appendChild(host); draw();
+    var loaded = dep ? Api.wallets().then(function (r) { S.wallets = r.wallets || []; }).catch(function () { S.wallets = []; }) : Promise.resolve();
+    main.appendChild(host);
+    loaded.then(function () {
+      if (pm && MM[pm]) {
+        method = pm;
+        if (pm === "crypto") { if (passet && info(passet)) asset = passet; }
+        else if (pa >= MIN_USD && pa <= MAX_USD) amount = Math.round(pa * 100) / 100;
+        step = 2;
+      }
+      draw();
+    });
   }
   pages.deposit = function () { moneyFlow("deposit"); };
   pages.withdraw = function () { moneyFlow("withdraw"); };
@@ -822,6 +863,13 @@
     if (a) a.textContent = n.charAt(0).toUpperCase(); if (nm) nm.textContent = n; if (em) em.textContent = S.user.email || "";
     var b = doc.getElementById("db-badge"); if (b) b.hidden = !S.demo;
   }
+  /* Admins get a link to the admin panel at the bottom of the sidebar. */
+  function addAdminLink() {
+    if (!S.user || S.user.role !== "admin") return;
+    var nav = doc.querySelector(".db-nav"); if (!nav || nav.querySelector('a[href="admin.html"]')) return;
+    var a = el("a", { href: "admin.html" }, [svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [svg("path", { d: "M12 3 4 6v6c0 4.5 3.2 7.7 8 9 4.8-1.3 8-4.5 8-9V6zM9 12l2 2 4-4" })]), document.createTextNode("Admin")]);
+    nav.appendChild(t("span", "db-group", ["Manage"])); nav.appendChild(a);
+  }
   function signOut() { Api.logout().then(function () { location.href = S.demo ? "index.html" : "login.html"; }); }
   function refreshAos() {
     if (!aosOn || !window.AOS) return;
@@ -842,7 +890,7 @@
   }
   function boot() {
     var ready = RK.api(RK.URL.markets100, 90000).then(function (c) { S.coins = c.filter(function (x) { return typeof x.current_price === "number"; }); S.coins.forEach(function (x) { S.byId[x.id] = x; }); }).catch(function () {});
-    Api.me().then(function (r) { S.user = r.user; S.testDeposits = !!r.testDeposits; return ready; }).then(function () { return render(true); });
+    Api.me().then(function (r) { S.user = r.user; S.testDeposits = !!r.testDeposits; S.features = r.features || {}; addAdminLink(); return ready; }).then(function () { return render(true); });
     Array.prototype.forEach.call(doc.querySelectorAll("[data-signout]"), function (b) { b.addEventListener("click", signOut); });
   }
   boot();

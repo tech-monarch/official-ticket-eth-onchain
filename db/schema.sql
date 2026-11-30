@@ -21,13 +21,13 @@ CREATE TABLE IF NOT EXISTS balances (
 CREATE TABLE IF NOT EXISTS transactions (
   id         bigserial PRIMARY KEY,
   user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type       text NOT NULL CHECK (type IN ('buy','sell','deposit','withdraw')),
+  type       text NOT NULL CHECK (type IN ('buy','sell','deposit','withdraw','adjustment')),
   asset_id   text NOT NULL,
   symbol     text NOT NULL,
   amount     numeric(38,18) NOT NULL,          -- units of the asset
   price_usd  numeric(38,8)  NOT NULL,          -- unit price at execution
   total_usd  numeric(38,2)  NOT NULL,
-  status     text NOT NULL DEFAULT 'completed',
+  status     text NOT NULL DEFAULT 'completed',          -- pending | completed | rejected
   method     text,                              -- deposits: card | bank | wire | crypto. withdrawals: bank | wire | crypto
   reference  text,                              -- crypto withdrawals only: destination address
   created_at timestamptz NOT NULL DEFAULT now()
@@ -37,7 +37,7 @@ ALTER TABLE transactions ADD COLUMN IF NOT EXISTS method text;
 ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reference text;
 -- Allow the new 'withdraw' type (safe to repeat).
 ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
-ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN ('buy','sell','deposit','withdraw'));
+ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN ('buy','sell','deposit','withdraw','adjustment'));
 CREATE INDEX IF NOT EXISTS transactions_user_created ON transactions (user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS watchlist (
@@ -53,3 +53,56 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS login_attempts_key ON login_attempts (key, created_at);
+
+-- ================= Admin panel =================
+-- Roles and account status. Make the first admin with:
+--   UPDATE users SET role = 'admin' WHERE email = 'you@example.com';
+-- (or list emails in the ADMIN_EMAILS environment variable).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role   text NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'active';
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('user','admin'));
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+ALTER TABLE users ADD CONSTRAINT users_status_check CHECK (status IN ('active','suspended'));
+
+-- Approval trail on deposits and withdrawals.
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_status_check;
+ALTER TABLE transactions ADD CONSTRAINT transactions_status_check CHECK (status IN ('pending','completed','rejected'));
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reviewed_by uuid REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+ALTER TABLE transactions ADD COLUMN IF NOT EXISTS review_note text;
+CREATE INDEX IF NOT EXISTS transactions_status_created ON transactions (status, created_at DESC);
+
+-- Platform deposit addresses shown to users on the crypto deposit page.
+CREATE TABLE IF NOT EXISTS wallets (
+  id         bigserial PRIMARY KEY,
+  asset_id   text NOT NULL,                       -- CoinGecko id, e.g. "bitcoin"
+  symbol     text NOT NULL,
+  network    text NOT NULL DEFAULT '',            -- e.g. "Ethereum (ERC-20)"
+  address    text NOT NULL,
+  memo       text NOT NULL DEFAULT '',            -- tag / memo some networks need (XRP, XLM...)
+  label      text NOT NULL DEFAULT '',
+  active     boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (asset_id, network, address)
+);
+
+-- Admin-controlled switches. Missing keys fall back to safe defaults in api/_lib/settings.js.
+CREATE TABLE IF NOT EXISTS settings (
+  key        text PRIMARY KEY,
+  value      text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Every admin action, newest first in the panel.
+CREATE TABLE IF NOT EXISTS audit_log (
+  id          bigserial PRIMARY KEY,
+  admin_id    uuid REFERENCES users(id) ON DELETE SET NULL,
+  action      text NOT NULL,
+  target_type text,
+  target_id   text,
+  detail      text,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log (created_at DESC);

@@ -1,8 +1,10 @@
 const bcrypt = require("bcryptjs");
 const { query } = require("../_lib/db");
 const { route, send, fail, body, setSession } = require("../_lib/http");
+const { getSettings } = require("../_lib/settings");
 
 module.exports = route(["POST"], {}, async (req, res) => {
+  if (!(await getSettings()).registrationsEnabled) return fail(res, 403, "New registrations are closed right now.");
   const b = body(req);
   const email = String(b.email || "").trim().toLowerCase();
   const name = String(b.name || "").trim().slice(0, 60);

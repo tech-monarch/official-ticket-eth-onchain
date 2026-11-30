@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const { query } = require("./db");
 
 const COOKIE = "rk_session";
 const MAX_AGE = 60 * 60 * 24 * 7; // 7 days
@@ -31,6 +32,9 @@ function clearSession(res) {
   res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`);
 }
 
+// Optional bootstrap list: ADMIN_EMAILS=you@example.com,other@example.com
+const adminEmails = () => String(process.env.ADMIN_EMAILS || "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+
 function getUserId(req) {
   const token = parseCookies(req)[COOKIE];
   if (!token) return null;
@@ -53,6 +57,12 @@ function route(methods, opts, handler) {
       if (opts.auth) {
         userId = getUserId(req);
         if (!userId) return fail(res, 401, "Not signed in");
+        // Checked on every request so suspending a user or removing an admin takes effect immediately.
+        const u = (await query("SELECT email, role, status FROM users WHERE id = $1", [userId])).rows[0];
+        if (!u) return fail(res, 401, "Not signed in");
+        if (u.status === "suspended") return fail(res, 403, "Your account is suspended. Please contact support.");
+        req.user = { id: userId, email: u.email, isAdmin: u.role === "admin" || adminEmails().includes(u.email) };
+        if (opts.admin && !req.user.isAdmin) return fail(res, 403, "Admin access required.");
       }
       await handler(req, res, userId);
     } catch (e) {
