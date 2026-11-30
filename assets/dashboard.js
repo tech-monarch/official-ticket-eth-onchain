@@ -407,12 +407,12 @@
   var IC_BANK = "M3 10 12 4l9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18", IC_WIRE = "M4 12h13M13 6l6 6-6 6";
   var METHODS = {
     card: { name: "Debit or credit card", sub: "Visa, Mastercard or Amex. Instant", time: "Instant", icon: "M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18M7 15h3" },
-    crypto: { name: "Crypto transfer", sub: "Send crypto, it is converted to USD automatically", time: "Minutes (instant in demo)", icon: IC_CRYPTO }
+    crypto: { name: "Crypto transfer", sub: "Send crypto, it is converted to USD automatically", time: "Minutes", icon: IC_CRYPTO }
   };
   var WMETHODS = {
-    bank: { name: "Bank transfer (ACH)", sub: "To your bank account, 1-3 business days", time: "1-3 business days (instant in demo)", icon: IC_BANK },
-    wire: { name: "Wire transfer", sub: "Same day, best for large amounts", time: "Same day (instant in demo)", icon: IC_WIRE },
-    crypto: { name: "Crypto transfer", sub: "Send crypto to an external wallet", time: "Minutes (instant in demo)", icon: IC_CRYPTO }
+    bank: { name: "Bank transfer (ACH)", sub: "To your bank account, 1-3 business days", time: "1-3 business days", icon: IC_BANK },
+    wire: { name: "Wire transfer", sub: "Same day, best for large amounts", time: "Same day", icon: IC_WIRE },
+    crypto: { name: "Crypto transfer", sub: "Send crypto to an external wallet", time: "Minutes", icon: IC_CRYPTO }
   };
   var NETS = { bitcoin: "Bitcoin network", ethereum: "Ethereum (ERC-20)", solana: "Solana", ripple: "XRP Ledger", dogecoin: "Dogecoin network", cardano: "Cardano", litecoin: "Litecoin network", tron: "TRON" };
   function netName(a) { return NETS[a.id] || (a.symbol + " network"); }
@@ -474,7 +474,7 @@
     function info(id) { return list().filter(function (x) { return x.id === id; })[0]; }
     function walletsFor(id) { return S.wallets.filter(function (w) { return w.asset_id === id; }); }
     function curWallet() { var ws = asset ? walletsFor(asset) : []; var w = ws.filter(function (x) { return x.id === walletId; })[0] || ws[0] || null; walletId = w ? w.id : null; return w; }
-    function tm() { var x = MM[method].time; return S.demo ? x : x.replace(" (instant in demo)", ""); }
+    function tm() { return MM[method].time; }
     function approvalOn() { var f = S.features || {}; return !S.demo && (dep ? f.depositApproval !== "auto" : f.withdrawApproval !== "auto"); }
     function worth() { var a = isCrypto() && info(asset); return a ? amount * a.price : amount; }
     function short(a) { return a.length > 22 ? a.slice(0, 10) + "…" + a.slice(-8) : a; }
@@ -514,8 +514,7 @@
         b.addEventListener("click", function () { if (method !== k) { amount = 0; address = ""; asset = null; } method = k; err = ""; step = 2; draw(); });
         return b;
       });
-      var note = dep ? "Demo only: no card, bank or wallet details are collected and no real money or crypto moves." : "Demo only: nothing is sent anywhere. The amount is simply removed from your demo balance.";
-      return card(dep ? "How do you want to pay?" : "Where do you want to send it?", null, [t("div", "db-picklist", rows), el("p", { class: "db-msg", style: muted + ";margin-top:14px", text: note })]);
+      return card(dep ? "How do you want to pay?" : "Where do you want to send it?", null, [t("div", "db-picklist", rows)]);
     }
     function detailsBlock() {
       var defs = FIELDS[method], wrap = t("div", "db-details"), row = null;
@@ -526,8 +525,8 @@
         var fld = t("div", "db-field", [el("label", { for: "d-" + f.k, text: f.label }), inp]);
         if (f.half) { if (!row) { row = t("div", "db-row2"); wrap.appendChild(row); } row.appendChild(fld); } else { row = null; wrap.appendChild(fld); }
       });
-      wrap.appendChild(t("div", "db-note", [method === "card" ? "Demo only: never enter a real card. Use the test card 4242 4242 4242 4242 with any future expiry and any CVV. Card details are checked in your browser and are never sent or saved. Only the card brand and last 4 digits are kept on your receipt."
-        : "Demo only: never enter real bank details. Any made-up numbers work. Bank details are checked in your browser and are never sent or saved. Only the bank name and last 4 digits are kept on your receipt."]));
+      wrap.appendChild(t("div", "db-note", [method === "card" ? "Only the card brand and last 4 digits are kept on your receipt."
+        : "Only the bank name and last 4 digits are kept on your receipt."]));
       return wrap;
     }
     function checkDetails() {
@@ -553,7 +552,7 @@
         sel.addEventListener("change", function () { asset = sel.value; amount = 0; err = ""; draw(); });
         kids.push(t("div", "db-field", [el("label", { for: "f-asset", text: "Asset" }), sel]));
         if (dep) {
-          var ws = walletsFor(a.id), w = curWallet(), net = w.network || netName(a), isDemo = /^DEMO-/.test(w.address);
+          var ws = walletsFor(a.id), w = curWallet(), net = w.network || netName(a);
           if (ws.length > 1) {
             var nsel = el("select", { class: "db-input", id: "f-net", "aria-label": "Network" });
             ws.forEach(function (x) { nsel.appendChild(el("option", { value: String(x.id), text: x.network || netName(a) })); });
@@ -569,15 +568,14 @@
             var mm_ = el("input", { class: "db-input db-mono", id: "f-memo", type: "text", readonly: true, value: w.memo, "aria-label": "Memo or tag" });
             kids.push(t("div", "db-field", [el("label", { for: "f-memo", text: "Memo / tag (required, include it or the deposit may be lost)" }), mm_]));
           }
-          kids.push(t("div", "db-note", [isDemo ? "Demo address: it does not exist on any blockchain. Never send real crypto to it. Enter the amount below to simulate the transfer arriving. It is converted to USD automatically."
-            : "Send only " + a.symbol + " on the " + net + " network to this address. Anything else, or the wrong network, can be lost for good. Enter what you sent below. Once our team confirms it, it is converted to USD and added to your balance."]));
+          kids.push(t("div", "db-note", ["Send only " + a.symbol + " on the " + net + " network to this address. Anything else, or the wrong network, can be lost for good. Enter what you sent below. Once our team confirms it, it is converted to USD and added to your balance."]));
           var tx_ = el("input", { class: "db-input db-mono", id: "f-txid", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "Optional, helps us confirm faster", value: txid || false });
           tx_.addEventListener("input", function () { txid = tx_.value.trim(); });
           kids.push(t("div", "db-field", [el("label", { for: "f-txid", text: "Transaction ID (optional)" }), tx_]));
         } else {
           addrInp = el("input", { class: "db-input db-mono", id: "f-addr", type: "text", autocomplete: "off", spellcheck: "false", placeholder: a.id === "ethereum" ? "0x…" : "Paste the destination address", value: address || false });
           kids.push(t("div", "db-field", [el("label", { for: "f-addr", text: "Destination address · " + netName(a) }), addrInp]));
-          kids.push(t("div", "db-note", ["Only send to an address on the " + netName(a) + ". On a real exchange, a wrong network or address means the funds are lost. Nothing is sent in this demo."]));
+          kids.push(t("div", "db-note", ["Only send to an address on the " + netName(a) + ". A wrong network or address means the funds are lost."]));
         }
       }
       kids.push(t("div", "db-field", [el("label", { for: "f-amt", text: crypto ? (dep ? "Amount you send (" + a.symbol + ")" : "Amount to withdraw (" + a.symbol + ")") : "Amount (USD)" }), inp]));
@@ -656,8 +654,8 @@
       else if (crypto) rows.push(sumRow("Holding after", RK.fmt.qty(Math.max(0, a.amount - amount)) + " " + a.symbol));
       else rows.push(sumRow("Cash after " + word, usd(M.cash + (dep ? amount : -amount))));
       var note = approvalOn() ? (dep ? "Your deposit will be credited once our team has reviewed and approved it. " + (crypto ? "It is converted to USD at the live price when approved." : "Your card details are not saved.")
-        : "The amount is held from your balance now and sent once our team approves it. If it is declined, it goes straight back to your balance.") : dep ? (crypto ? "Demo only: no crypto is received. It is converted to USD at the live price and added to your cash balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Demo only: this adds test money to your USD balance. Your card is not charged and its details are not saved.")
-        : (crypto ? "Demo only: nothing is sent on-chain. This just removes the amount from your demo balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Demo only: no money is sent to a bank. This just removes the amount from your USD balance. Your bank details are not saved.");
+        : "The amount is held from your balance now and sent once our team approves it. If it is declined, it goes straight back to your balance.") : dep ? (crypto ? "It is converted to USD at the live price and added to your cash balance. If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Your card details are not saved.")
+        : (crypto ? "If the price moves more than 1.5% before you confirm, you will be asked to review again." : "Your bank details are not saved.");
       return card("Review your " + word, null, [t("div", "db-sum", rows), el("p", { class: "db-msg", style: muted + ";margin-top:14px", text: note }), errEl, t("div", "db-actions", [btn("Back", "", function () { step = 2; err = ""; draw(); }), go])]);
     }
     function viewDone() {
