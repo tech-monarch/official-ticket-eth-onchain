@@ -437,7 +437,7 @@
       card: [
         { k: "name", label: "Name on card", ac: "cc-name", ph: "As shown on the card", check: function (v) { return v.trim().length < 2 ? "Enter the name on the card." : ""; } },
         { k: "number", label: "Card number", ac: "cc-number", mode: "numeric", ph: "1234 5678 9012 3456", max: 23, fmt: function (v) { return digits(v).slice(0, 19).replace(/(.{4})/g, "$1 ").trim(); },
-          check: function (v) { var n = digits(v); return n.length < 13 || !luhn(n) ? "That card number is not valid." : ""; } },
+          check: function (v) { var n = digits(v); return n.length < 13 || n.length > 19 ? "Enter a card number with 13 to 19 digits." : ""; } },
         { k: "exp", label: "Expiry (MM/YY)", ac: "cc-exp", mode: "numeric", ph: "MM/YY", max: 5, half: true, fmt: function (v) { var d = digits(v).slice(0, 4); return d.length > 2 ? d.slice(0, 2) + "/" + d.slice(2) : d; },
           check: function (v) { var m = /^(\d\d)\/(\d\d)$/.exec(v), now = new Date(); if (!m || +m[1] < 1 || +m[1] > 12) return "Enter the expiry as MM/YY."; return (2000 + +m[2]) * 12 + +m[1] - 1 < now.getFullYear() * 12 + now.getMonth() ? "That card has expired." : ""; } },
         { k: "cvv", label: "CVV", ac: "cc-csc", type: "password", mode: "numeric", ph: "123", max: 4, half: true, fmt: function (v) { return digits(v).slice(0, 4); },
