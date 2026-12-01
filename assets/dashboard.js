@@ -864,9 +864,17 @@
   /* Admins get a link to the admin panel at the bottom of the sidebar. */
   function addAdminLink() {
     if (!S.user || S.user.role !== "admin") return;
-    var nav = doc.querySelector(".db-nav"); if (!nav || nav.querySelector('a[href="admin.html"]')) return;
-    var a = el("a", { href: "admin.html" }, [svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [svg("path", { d: "M12 3 4 6v6c0 4.5 3.2 7.7 8 9 4.8-1.3 8-4.5 8-9V6zM9 12l2 2 4-4" })]), document.createTextNode("Admin")]);
-    nav.appendChild(t("span", "db-group", ["Manage"])); nav.appendChild(a);
+    var nav = doc.querySelector(".db-nav");
+    if (nav && !nav.querySelector('a[href="admin.html"]')) {
+      var a = el("a", { href: "admin.html" }, [svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [svg("path", { d: "M12 3 4 6v6c0 4.5 3.2 7.7 8 9 4.8-1.3 8-4.5 8-9V6zM9 12l2 2 4-4" })]), document.createTextNode("Admin")]);
+      nav.appendChild(t("span", "db-group", ["Manage"])); nav.appendChild(a);
+    }
+    /* Same link in the mobile tab bar. */
+    var tabs = doc.querySelector(".db-tabbar");
+    if (tabs && !tabs.querySelector('a[href="admin.html"]')) {
+      var m = el("a", { href: "admin.html" }, [svg("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.75, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, [svg("path", { d: "M12 3 4 6v6c0 4.5 3.2 7.7 8 9 4.8-1.3 8-4.5 8-9V6zM9 12l2 2 4-4" })]), t("span", "", ["Admin"])]);
+      tabs.appendChild(m); tabs.classList.add("has-admin");
+    }
   }
   function signOut() { Api.logout().then(function () { location.href = S.demo ? "index.html" : "login.html"; }); }
   function refreshAos() {
