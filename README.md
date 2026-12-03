@@ -37,6 +37,12 @@ Opening the HTML files without a backend (plain static server) puts the dashboar
 - `buy.html`, `sell.html`: checkout flow (asset > amount > review > receipt). Accept `?asset=bitcoin` (and `&amount=100` for buy) to pre-fill.
 - `dashboard.html`, `dashboard-assets.html`, `dashboard-transactions.html`, `dashboard-watchlist.html`, `dashboard-settings.html`.
 
+## Trading bot store
+- `bots.html`: the store page. Cards for each listed bot (name, description, spec rows, price). **Buy** opens a confirm step showing balance before and after, then pays from the USD balance. Owned bots show "View access" with the delivery link or notes.
+- Admin > **Bots**: add, edit, hide or delete bots. Name, description, price, any number of label/value spec rows, and a delivery link or instructions that only buyers see. Hidden bots disappear from the store but buyers keep access. A bot that has been bought cannot be deleted.
+- `/api/bots` (GET list + owned, POST `{ botId }` to buy). The price is read from the database, the balance row is locked, one purchase per user per bot, and a `purchase` row lands in transaction history. Admin routes: `bots`, `bot.save`, `bot.toggle`, `bot.delete` in `api/admin.js`.
+- Re-run `db/schema.sql` once to create the `bots` and `bot_purchases` tables.
+
 ## Admin panel (`admin.html`)
 | Screen | What it does |
 |---|---|

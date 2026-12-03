@@ -251,9 +251,9 @@
   }
   function txTable(txs) {
     return table(["Type", "Asset", ">Amount", ">Price", ">Total", "Date", "Status"], txs.map(function (x) {
-      var cashTx = x.type === "deposit" || x.type === "withdraw", fiat = cashTx && x.asset_id === "usd";
+      var cashTx = x.type === "deposit" || x.type === "withdraw", fiat = (cashTx || x.type === "purchase") && x.asset_id === "usd";
       var mm = cashTx && x.method ? (x.type === "withdraw" ? WMETHODS : METHODS)[x.method] || WMETHODS[x.method] : null;
-      var label = (fiat ? "USD" : String(x.symbol).toUpperCase()) + (mm ? " · " + mm.name.split(" (")[0] : "");
+      var label = x.type === "purchase" && x.reference ? x.reference : (fiat ? "USD" : String(x.symbol).toUpperCase()) + (mm ? " · " + mm.name.split(" (")[0] : "");
       return el("tr", {}, [td(el("span", { class: "db-pill " + x.type, text: x.type })), td(label), td(fiat ? "-" : RK.fmt.qty(num(x.amount)), true), td(fiat ? "-" : usd(num(x.price_usd)), true), td(usd(num(x.total_usd)), true), td(when(x.created_at)), td(el("span", { class: "db-pill st-" + x.status, text: x.status, title: x.review_note || false }))]);
     }));
   }
@@ -319,8 +319,8 @@
   pages.transactions = function (d) {
     var type = "all", q = "", pg = 0, PER = 12, host = t("div");
     var seg = t("div", "db-seg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Filter by type");
-    ["all", "buy", "sell", "deposit", "withdraw"].forEach(function (k) {
-      var b = el("button", { type: "button", "aria-pressed": String(k === type), text: k === "all" ? "All" : k.charAt(0).toUpperCase() + k.slice(1) });
+    ["all", "buy", "sell", "deposit", "withdraw", "purchase"].forEach(function (k) {
+      var b = el("button", { type: "button", "aria-pressed": String(k === type), text: k === "all" ? "All" : k === "purchase" ? "Bots" : k.charAt(0).toUpperCase() + k.slice(1) });
       b.addEventListener("click", function () { type = k; pg = 0; Array.prototype.forEach.call(seg.children, function (x) { x.setAttribute("aria-pressed", String(x === b)); }); draw(); });
       seg.appendChild(b);
     });

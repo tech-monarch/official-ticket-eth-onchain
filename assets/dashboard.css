@@ -233,4 +233,5 @@ body.db { margin: 0; background: var(--rk-bg); color: var(--rk-ink); font-family
 .db-details .db-note { margin: 0; }
 .db-pill.st-pending { color: #f5a524; background: color-mix(in srgb, #f5a524 14%, transparent); }
 .db-pill.st-rejected { color: var(--rk-neg); background: color-mix(in srgb, var(--rk-neg) 14%, transparent); }
+.db-pill.purchase { background: color-mix(in srgb, #a06bf5 16%, transparent); color: #a06bf5; }
 .db-pill.adjustment { background: color-mix(in srgb, var(--rk-primary) 16%, transparent); color: var(--rk-primary); }

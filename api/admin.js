@@ -11,6 +11,8 @@ const { validAddress, text, isAssetId } = require("./_lib/validate");
 const PER = 20;
 const bad = (status, message) => Object.assign(new Error(message), { status });
 const num = (v) => Number(v);
+// Looser than text(): keeps %, $, !, ? and similar that product names and specs need. Still drops tags and control characters.
+const free = (v, max) => String(v == null ? "" : v).replace(/[<>\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const esc = (q) => String(q || "").trim().slice(0, 80).replace(/[\\%_]/g, (m) => "\\" + m);
 const page = (b) => Math.max(0, Math.floor(num(b.page)) || 0);
 const TX_COLS = "t.id, t.user_id, t.type, t.asset_id, t.symbol, t.amount, t.price_usd, t.total_usd, t.status, t.method, t.reference, t.created_at, t.reviewed_at, t.review_note, u.email AS user_email, u.name AS user_name";
@@ -78,7 +80,7 @@ const GET = {
 
   async transactions(b) {
     const where = [], p = [];
-    if (["buy", "sell", "deposit", "withdraw", "adjustment"].includes(b.type)) { p.push(b.type); where.push(`t.type = $${p.length}`); }
+    if (["buy", "sell", "deposit", "withdraw", "adjustment", "purchase"].includes(b.type)) { p.push(b.type); where.push(`t.type = $${p.length}`); }
     if (["pending", "completed", "rejected"].includes(b.status)) { p.push(b.status); where.push(`t.status = $${p.length}`); }
     if (b.userId && /^[0-9a-f-]{36}$/i.test(b.userId)) { p.push(b.userId); where.push(`t.user_id = $${p.length}`); }
     if (b.q) { p.push("%" + esc(b.q) + "%"); where.push(`(u.email ILIKE $${p.length} OR u.name ILIKE $${p.length} OR t.symbol ILIKE $${p.length} OR t.reference ILIKE $${p.length})`); }
@@ -92,6 +94,11 @@ const GET = {
 
   async wallets() {
     return { wallets: (await query("SELECT id, asset_id, symbol, network, address, memo, label, active, created_at, updated_at FROM wallets ORDER BY symbol, network, id")).rows };
+  },
+
+  async bots() {
+    const r = await query("SELECT b.id, b.name, b.description, b.price_usd, b.specs, b.delivery, b.active, b.created_at, b.updated_at, COALESCE(p.n,0)::int AS sales, COALESCE(p.usd,0) AS revenue FROM bots b LEFT JOIN (SELECT bot_id, count(*) AS n, sum(price_usd) AS usd FROM bot_purchases GROUP BY bot_id) p ON p.bot_id = b.id ORDER BY b.active DESC, b.id DESC");
+    return { bots: r.rows };
   },
 
   async settings() { return { settings: await getSettings() }; },
@@ -232,6 +239,44 @@ const POST = {
     const r = await query("DELETE FROM wallets WHERE id = $1 RETURNING symbol, network, address", [id]);
     if (!r.rows[0]) throw bad(404, "Address not found.");
     await audit({ query }, adminId, "wallet.delete", "wallet", id, `${r.rows[0].symbol} ${r.rows[0].network} ${r.rows[0].address}`);
+    return { ok: true };
+  },
+
+  /* Trading bot store. Specs are free-form label/value rows the admin types in. */
+  async "bot.save"(b, { adminId }) {
+    const id = b.id ? Math.floor(num(b.id)) : 0;
+    const name = free(b.name, 80), description = free(b.description, 400), delivery = String(b.delivery || "").replace(/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim().slice(0, 1000);
+    const price = num(b.priceUsd);
+    if (name.length < 2) throw bad(400, "Give the bot a name.");
+    if (!Number.isFinite(price) || price < 0 || price > 1e7) throw bad(400, "Enter a valid price in USD (0 or more).");
+    const specs = (Array.isArray(b.specs) ? b.specs : []).slice(0, 12).map((x) => ({ label: free(x && x.label, 40), value: free(x && x.value, 80) })).filter((x) => x.label && x.value);
+    const active = b.active === false || b.active === "false" ? false : true;
+    if (id) {
+      const r = await query("UPDATE bots SET name=$2, description=$3, price_usd=$4, specs=$5::jsonb, delivery=$6, active=$7, updated_at=now() WHERE id=$1 RETURNING id", [id, name, description, price.toFixed(2), JSON.stringify(specs), delivery, active]);
+      if (!r.rows[0]) throw bad(404, "Bot not found.");
+      await audit({ query }, adminId, "bot.update", "bot", id, `${name} at $${price.toFixed(2)}${active ? "" : " (hidden)"}`);
+      return { ok: true, id };
+    }
+    const r = await query("INSERT INTO bots (name, description, price_usd, specs, delivery, active) VALUES ($1,$2,$3,$4::jsonb,$5,$6) RETURNING id", [name, description, price.toFixed(2), JSON.stringify(specs), delivery, active]);
+    await audit({ query }, adminId, "bot.add", "bot", r.rows[0].id, `${name} at $${price.toFixed(2)}`);
+    return { ok: true, id: r.rows[0].id };
+  },
+
+  async "bot.toggle"(b, { adminId }) {
+    const id = Math.floor(num(b.id)), active = b.active === true || b.active === "true";
+    const r = await query("UPDATE bots SET active = $2, updated_at = now() WHERE id = $1 RETURNING name", [id, active]);
+    if (!r.rows[0]) throw bad(404, "Bot not found.");
+    await audit({ query }, adminId, active ? "bot.show" : "bot.hide", "bot", id, r.rows[0].name);
+    return { ok: true };
+  },
+
+  async "bot.delete"(b, { adminId }) {
+    const id = Math.floor(num(b.id));
+    const sold = (await query("SELECT count(*)::int AS n FROM bot_purchases WHERE bot_id = $1", [id])).rows[0].n;
+    if (sold > 0) throw bad(409, "This bot has been bought, so it cannot be deleted. Hide it instead and buyers keep access.");
+    const r = await query("DELETE FROM bots WHERE id = $1 RETURNING name", [id]);
+    if (!r.rows[0]) throw bad(404, "Bot not found.");
+    await audit({ query }, adminId, "bot.delete", "bot", id, r.rows[0].name);
     return { ok: true };
   },
 

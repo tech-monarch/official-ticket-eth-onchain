@@ -106,3 +106,33 @@ CREATE TABLE IF NOT EXISTS audit_log (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_log_created ON audit_log (created_at DESC);
+
+-- ================= Trading bot store =================
+-- Bots the admin lists for sale. Specs are free-form label/value rows, e.g. [{"label":"Win rate","value":"68%"}].
+CREATE TABLE IF NOT EXISTS bots (
+  id          bigserial PRIMARY KEY,
+  name        text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  price_usd   numeric(38,2) NOT NULL CHECK (price_usd >= 0),
+  specs       jsonb NOT NULL DEFAULT '[]'::jsonb,
+  delivery    text NOT NULL DEFAULT '',          -- download link or setup notes. Only shown to people who bought the bot.
+  active      boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row per user per bot. Name and price are copied at purchase time so history survives later edits.
+CREATE TABLE IF NOT EXISTS bot_purchases (
+  id         bigserial PRIMARY KEY,
+  user_id    uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  bot_id     bigint NOT NULL REFERENCES bots(id) ON DELETE RESTRICT,
+  bot_name   text NOT NULL,
+  price_usd  numeric(38,2) NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, bot_id)
+);
+CREATE INDEX IF NOT EXISTS bot_purchases_bot ON bot_purchases (bot_id);
+
+-- Bot purchases also appear in the normal transaction history. Allow the new 'purchase' type (safe to repeat).
+ALTER TABLE transactions DROP CONSTRAINT IF EXISTS transactions_type_check;
+ALTER TABLE transactions ADD CONSTRAINT transactions_type_check CHECK (type IN ('buy','sell','deposit','withdraw','adjustment','purchase'));

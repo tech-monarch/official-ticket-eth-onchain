@@ -52,6 +52,8 @@
   function fail(e) { return empty((e && e.message) || "Something went wrong."); }
   function price(id) { var c = S.byId[id]; return c ? c.current_price : 0; }
 
+  /* Used when the live market list cannot be loaded (rate limit, blocked network, offline), so asset pickers are never empty. */
+  var FALLBACK_COINS = [["bitcoin", "BTC", "Bitcoin"], ["ethereum", "ETH", "Ethereum"], ["tether", "USDT", "Tether"], ["usd-coin", "USDC", "USDC"], ["binancecoin", "BNB", "BNB"], ["solana", "SOL", "Solana"], ["ripple", "XRP", "XRP"], ["dogecoin", "DOGE", "Dogecoin"], ["cardano", "ADA", "Cardano"], ["tron", "TRX", "TRON"], ["litecoin", "LTC", "Litecoin"], ["chainlink", "LINK", "Chainlink"], ["polkadot", "DOT", "Polkadot"], ["avalanche-2", "AVAX", "Avalanche"], ["matic-network", "MATIC", "Polygon"], ["stellar", "XLM", "Stellar"], ["bitcoin-cash", "BCH", "Bitcoin Cash"], ["shiba-inu", "SHIB", "Shiba Inu"], ["the-open-network", "TON", "Toncoin"]].map(function (x) { return { id: x[0], symbol: x[1].toLowerCase(), name: x[2] }; });
   var NETS = { bitcoin: "Bitcoin", ethereum: "Ethereum (ERC-20)", solana: "Solana", ripple: "XRP Ledger", dogecoin: "Dogecoin", cardano: "Cardano", litecoin: "Litecoin", tron: "TRON", tether: "Ethereum (ERC-20)", "usd-coin": "Ethereum (ERC-20)" };
   /* Same rule as api/_lib/validate.js. DEMO- addresses are only accepted in the sandbox. */
   function validAddr(id, a) {
@@ -152,6 +154,15 @@
     wsave(w2); return w2;
   }
   function wsave(w) { try { localStorage.setItem(WKEY, JSON.stringify(w)); } catch (e) {} }
+  /* Bot catalogue shared with bots.html in demo mode. */
+  function bload() {
+    try { var b = JSON.parse(localStorage.getItem("rk:demo:bots")); if (Array.isArray(b)) return b; } catch (e) {}
+    var iso = new Date().toISOString();
+    var b2 = [["Gold Scalper", "Fast scalping on gold during the London and New York sessions.", 149, [["Platform", "MetaTrader 5"], ["Instruments", "XAUUSD"], ["Timeframe", "M5"], ["Min. deposit", "$300"]]], ["Trend Rider", "Follows strong daily trends on major forex pairs with a tight stop.", 249, [["Platform", "MetaTrader 5"], ["Instruments", "EURUSD, GBPUSD, USDJPY"], ["Timeframe", "H4"], ["Risk per trade", "1%"]]], ["Grid Master", "Places a grid of orders around price and closes in small profit.", 399, [["Platform", "MetaTrader 4"], ["Instruments", "Any forex pair"], ["Timeframe", "M15"], ["Min. deposit", "$1000"]]], ["Crypto Swing", "Swing trades the top coins using momentum and volume filters.", 599, [["Platform", "Binance API"], ["Instruments", "BTC, ETH, SOL"], ["Timeframe", "H1"], ["Support", "Setup guide"]]]]
+      .map(function (x, i) { return { id: i + 1, name: x[0], description: x[1], price_usd: x[2], specs: x[3].map(function (s) { return { label: s[0], value: s[1] }; }), delivery: "Download link and setup steps appear here after purchase.", active: true, created_at: iso, updated_at: iso }; });
+    bsave(b2); return b2;
+  }
+  function bsave(b) { try { localStorage.setItem("rk:demo:bots", JSON.stringify(b)); } catch (e) {} }
   var safe = function (s, n) { return String(s == null ? "" : s).replace(/[^A-Za-z0-9 .,&'()@:/_#+-]/g, "").trim().slice(0, n); };
   function pageOf(rows, b) { var p = Math.max(0, Math.floor(num(b.page))); return { rows: rows.slice(p * PER, p * PER + PER), page: p, per: PER, total: rows.length }; }
   function uBy(d, id) { return d.users.filter(function (u) { return u.id === id; })[0]; }
@@ -194,6 +205,10 @@
       var d = aload(), rows = d.tx.filter(function (x) { var u = uBy(d, x.user_id) || {}; return (!b.type || x.type === b.type) && (!b.status || x.status === b.status) && (!b.userId || x.user_id === b.userId) && match(b.q, [u.email, u.name, x.symbol, x.reference]); }).map(function (x) { return txView(d, x); });
       if (b.order === "oldest") rows.reverse();
       var p = pageOf(rows, b); return { transactions: p.rows, total: p.total, page: p.page, per: p.per };
+    },
+    bots: function () {
+      var own = JSON.parse(localStorage.getItem("rk:demo:botsowned") || "[]");
+      return { bots: bload().slice().sort(function (a, b) { return (b.active - a.active) || b.id - a.id; }).map(function (x) { var s = own.filter(function (o) { return o.bot_id === x.id; }); return Object.assign({}, x, { sales: s.length, revenue: s.reduce(function (t, o) { return t + o.paid_usd; }, 0) }); }) };
     },
     wallets: function () { return { wallets: wload().slice().sort(function (a, b) { return a.symbol.localeCompare(b.symbol) || a.id - b.id; }) }; },
     settings: function () { return { settings: aload().settings }; },
@@ -254,6 +269,25 @@
     },
     "wallet.toggle": function (b) { var w = wload(), x = w.filter(function (y) { return y.id === Number(b.id); })[0], d = aload(); if (!x) throw new Error("Address not found."); x.active = b.active === true || b.active === "true"; log(d, x.active ? "wallet.enable" : "wallet.disable", "wallet", x.id, x.symbol + " " + x.network + " " + x.address); wsave(w); asave(d); return { ok: true }; },
     "wallet.delete": function (b) { var w = wload(), x = w.filter(function (y) { return y.id === Number(b.id); })[0], d = aload(); if (!x) throw new Error("Address not found."); log(d, "wallet.delete", "wallet", x.id, x.symbol + " " + x.network + " " + x.address); wsave(w.filter(function (y) { return y !== x; })); asave(d); return { ok: true }; },
+    "bot.save": function (b) {
+      var free = function (v, n) { return String(v == null ? "" : v).replace(/[<>\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, n); }, safe = free;
+      var list = bload(), d = aload(), name = safe(b.name, 80), price = num(b.priceUsd);
+      if (name.length < 2) throw new Error("Give the bot a name.");
+      if (!(price >= 0) || price > 1e7) throw new Error("Enter a valid price in USD (0 or more).");
+      var specs = (b.specs || []).slice(0, 12).map(function (x) { return { label: safe(x.label, 40), value: safe(x.value, 80) }; }).filter(function (x) { return x.label && x.value; });
+      var iso = new Date().toISOString(), row = b.id ? list.filter(function (x) { return x.id === Number(b.id); })[0] : null;
+      if (b.id && !row) throw new Error("Bot not found.");
+      if (!row) { row = { id: list.reduce(function (m, x) { return Math.max(m, x.id); }, 0) + 1, created_at: iso }; list.push(row); }
+      Object.assign(row, { name: name, description: safe(b.description, 400), price_usd: price, specs: specs, delivery: String(b.delivery || "").trim().slice(0, 1000), active: !(b.active === false || b.active === "false"), updated_at: iso });
+      log(d, b.id ? "bot.update" : "bot.add", "bot", row.id, name + " at $" + price.toFixed(2)); bsave(list); asave(d); return { ok: true, id: row.id };
+    },
+    "bot.toggle": function (b) { var list = bload(), x = list.filter(function (y) { return y.id === Number(b.id); })[0], d = aload(); if (!x) throw new Error("Bot not found."); x.active = b.active === true || b.active === "true"; log(d, x.active ? "bot.show" : "bot.hide", "bot", x.id, x.name); bsave(list); asave(d); return { ok: true }; },
+    "bot.delete": function (b) {
+      var list = bload(), x = list.filter(function (y) { return y.id === Number(b.id); })[0], d = aload(), own = JSON.parse(localStorage.getItem("rk:demo:botsowned") || "[]");
+      if (!x) throw new Error("Bot not found.");
+      if (own.some(function (o) { return o.bot_id === x.id; })) throw new Error("This bot has been bought, so it cannot be deleted. Hide it instead and buyers keep access.");
+      log(d, "bot.delete", "bot", x.id, x.name); bsave(list.filter(function (y) { return y !== x; })); asave(d); return { ok: true };
+    },
     "settings.save": function (b) {
       var d = aload(), s = b.settings || {}, o = d.settings, ch = [];
       if (s.depositApproval !== undefined) { if (["manual", "auto"].indexOf(s.depositApproval) < 0) throw new Error("Invalid deposit approval mode."); o.depositApproval = s.depositApproval; ch.push("deposit_approval=" + s.depositApproval); }
@@ -464,7 +498,7 @@
     function bar() {
       var q = input("t-q", "search", f.q, "Search user, asset or details"); q.setAttribute("aria-label", "Search transactions");
       q.addEventListener("input", debounce(function () { f.q = q.value; f.page = 0; load(); }, 250));
-      tools.replaceChildren(q, seg([["", "All"], ["deposit", "Deposits"], ["withdraw", "Withdrawals"], ["buy", "Buys"], ["sell", "Sells"], ["adjustment", "Adjustments"]], f.type, function (v) { f.type = v; f.page = 0; bar(); load(); }),
+      tools.replaceChildren(q, seg([["", "All"], ["deposit", "Deposits"], ["withdraw", "Withdrawals"], ["buy", "Buys"], ["sell", "Sells"], ["adjustment", "Adjustments"], ["purchase", "Bot purchases"]], f.type, function (v) { f.type = v; f.page = 0; bar(); load(); }),
         seg([["", "Any status"], ["pending", "Pending"], ["completed", "Completed"], ["rejected", "Rejected"]], f.status, function (v) { f.status = v; f.page = 0; bar(); load(); }), btn("Export this page", "db-btn-sm", csv));
     }
     root.appendChild(head("Transactions", "Every deposit, withdrawal, trade and adjustment.", null)); root.appendChild(tools); bar(); root.appendChild(box); return load();
@@ -508,6 +542,43 @@
     });
   }
 
+  views.bots = function (root) {
+    var box = t("div");
+    function load() {
+      return get("bots").then(function (r) {
+        box.replaceChildren(card(null, null, [r.bots.length ? table(["Bot", ">Price", "Specs", ">Sold", "Status", ">"], r.bots.map(function (b) {
+          return el("tr", {}, [td(t("div", "", [el("b", { text: b.name }), b.description ? el("span", { class: "ad-sub", style: "display:block", text: b.description.slice(0, 70) + (b.description.length > 70 ? "…" : "") }) : null])), td(usd(num(b.price_usd)), true), td((b.specs || []).length + " rows"), td(b.sales + " · " + usd(num(b.revenue)), true), td(pill(b.active ? "Listed" : "Hidden", b.active ? "st-on" : "st-off")),
+            td(t("div", "ad-acts", [btn("Edit", "db-btn-sm", function () { botModal(b, load); }), btn(b.active ? "Hide" : "Show", "db-btn-sm", function () { post("bot.toggle", { id: b.id, active: !b.active }).then(function () { toast(b.active ? "Bot hidden" : "Bot listed"); load(); }).catch(function (e) { toast(e.message, true); }); }),
+              btn("Delete", "db-btn-sm db-btn-danger", function () { if (confirm("Delete this bot?")) post("bot.delete", { id: b.id }).then(function () { toast("Bot deleted"); load(); }).catch(function (e) { toast(e.message, true); }); })]), true)]);
+        })) : empty("No bots yet. Add one and it appears on the Trading bots page straight away.")]));
+      }).catch(function (e) { box.replaceChildren(fail(e)); });
+    }
+    root.appendChild(head("Trading bots", "Bots users can buy with their balance. Only listed bots are shown.", btn("Add bot", "db-btn-primary", function () { botModal(null, load); })));
+    root.appendChild(box); return load();
+  };
+  function botModal(b, done) {
+    var name = input("b-name", "text", b ? b.name : "", "e.g. Gold Scalper"), price = input("b-price", "text", b ? b.price_usd : "", "e.g. 149"), desc = area("b-desc", "One or two lines shown on the card"), deliv = area("b-deliv", "Download link and setup steps. Only people who bought the bot see this.");
+    desc.value = b ? b.description || "" : ""; deliv.value = b ? b.delivery || "" : "";
+    var on = el("input", { type: "checkbox", id: "b-on" }); on.checked = b ? b.active : true; var err = errLine();
+    var rows = t("div", ""); rows.style.cssText = "display:grid;gap:8px";
+    function specRow(s) {
+      var l = el("input", { class: "db-input", type: "text", placeholder: "Label (e.g. Win rate)", "aria-label": "Spec label", value: s ? s.label : false }), v = el("input", { class: "db-input", type: "text", placeholder: "Value (e.g. 68%)", "aria-label": "Spec value", value: s ? s.value : false });
+      var x = btn("×", "db-btn-sm db-btn-ghost", function () { r.remove(); }); x.setAttribute("aria-label", "Remove spec");
+      var r = t("div", ""); r.style.cssText = "display:grid;grid-template-columns:1fr 1fr auto;gap:8px"; r.appendChild(l); r.appendChild(v); r.appendChild(x); r._get = function () { return { label: l.value, value: v.value }; }; rows.appendChild(r);
+    }
+    (b && b.specs && b.specs.length ? b.specs : [{ label: "Platform", value: "" }, { label: "Instruments", value: "" }, { label: "Timeframe", value: "" }]).forEach(specRow);
+    var add = btn("Add spec", "db-btn-sm", function () { specRow(null); });
+    modal(b ? "Edit bot" : "Add bot", t("div", "db-form", [field("b-name", "Name", name), field("b-price", "Price (USD)", price), field("b-desc", "Description", desc), t("div", "db-field", [el("label", { text: "Specs (shown as a list on the card)" }), rows, add]), field("b-deliv", "Delivery: link or instructions", deliv), t("label", "ad-seg-row", [on, el("span", { text: "Listed: show this bot on the store" })]), err]), function (close) {
+      var ok = btn(b ? "Save changes" : "Add bot", "db-btn-primary", function () {
+        var specs = Array.prototype.map.call(rows.children, function (r) { return r._get(); }).filter(function (x) { return x.label.trim() && x.value.trim(); });
+        ok.disabled = true; err.textContent = "";
+        post("bot.save", { id: b ? b.id : undefined, name: name.value, priceUsd: num(price.value), description: desc.value, specs: specs, delivery: deliv.value, active: on.checked })
+          .then(function () { toast(b ? "Bot updated" : "Bot added"); close(); done(); }).catch(function (e) { err.textContent = e.message; ok.disabled = false; });
+      });
+      return [btn("Cancel", "db-btn-ghost", close), ok];
+    });
+  }
+
   views.settings = function (root) {
     return get("settings").then(function (r) {
       var s = r.settings, msg = t("p", "db-msg");
@@ -538,8 +609,8 @@
   };
 
   /* ---------- router + boot ---------- */
-  var TITLES = { overview: "Overview", approvals: "Approvals", users: "Users", user: "User", transactions: "Transactions", wallets: "Wallets", settings: "Settings", audit: "Activity log" };
-  var TABS = [["overview", "Overview"], ["approvals", "Approvals"], ["users", "Users"], ["transactions", "Transactions"], ["wallets", "Wallets"], ["settings", "Settings"], ["audit", "Activity log"]];
+  var TITLES = { overview: "Overview", approvals: "Approvals", users: "Users", user: "User", transactions: "Transactions", wallets: "Wallets", bots: "Trading bots", settings: "Settings", audit: "Activity log" };
+  var TABS = [["overview", "Overview"], ["approvals", "Approvals"], ["users", "Users"], ["transactions", "Transactions"], ["wallets", "Wallets"], ["bots", "Bots"], ["settings", "Settings"], ["audit", "Activity log"]];
   function render() {
     var h = (location.hash || "#overview").slice(1).split("/"), name = views[h[0]] ? h[0] : "overview", cur = name === "user" ? "users" : name;
     doc.getElementById("ad-title").textContent = TITLES[name];
@@ -558,7 +629,7 @@
   }
   function blocked(msg) { main.replaceChildren(t("div", "db-card", [el("h2", { text: "Admin access needed", style: "font-size:1.25rem;font-weight:500" }), el("p", { class: "ad-sub", text: msg }), t("div", "db-actions", [el("a", { class: "db-btn", href: "dashboard.html", text: "Back to dashboard" })])])); }
   function boot() {
-    var coins = RK.api(RK.URL.markets100, 90000).then(function (c) { S.coins = c.filter(function (x) { return typeof x.current_price === "number"; }); S.coins.forEach(function (x) { S.byId[x.id] = x; }); }).catch(function () {});
+    var coins = RK.api(RK.URL.markets100, 90000).then(function (c) { S.coins = c.filter(function (x) { return typeof x.current_price === "number"; }); S.coins.forEach(function (x) { S.byId[x.id] = x; }); }).catch(function () {}).then(function () { if (!S.coins.length) S.coins = FALLBACK_COINS.slice(); });
     fetch("/api/me", { credentials: "same-origin" }).then(function (res) {
       if (res.status === 401) { location.href = "login.html?next=admin.html"; return null; }
       if (res.status === 404 || !/json/.test(res.headers.get("content-type") || "")) return { demo: true };
