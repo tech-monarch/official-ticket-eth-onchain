@@ -221,16 +221,12 @@
     if (structure) { drawHoldings(); drawHistory(); drawTrade(); }
     else if (ui.paintTrade) ui.paintTrade();
   }
-  function reset() {
-    if (!confirm("Reset the simulation? Your play money goes back to " + usd(START) + " and all holdings and trades are cleared.")) return;
-    S.st = fresh(); save(); refreshAll(true); toast("Simulation reset");
-  }
   function build() {
     ui.cash = statCard("Play money (cash)"); ui.inv = statCard("Invested"); ui.tot = statCard("Total value"); ui.pl = statCard("Profit / loss");
     var market = buildMarket(); ui.list = market.querySelector(".sm-list");
     var port = buildPortfolio();
     main.replaceChildren(
-      t("div", "sm-hero", [t("div", "", [el("h2", { text: "Investment simulator" }), el("p", { text: "Practice investing with play money. Prices move all the time and trend upward over the long run, but they dip too. Nothing here touches your real balance." })]), btn("Reset simulation", "db-btn-sm", reset)]),
+      t("div", "sm-hero", [t("div", "", [el("h2", { text: "Investment" })])]),
       t("div", "sm-stats", [ui.cash.node, ui.inv.node, ui.tot.node, ui.pl.node]),
       t("div", "sm-main", [market, buildTrade()]), port[0], port[1]);
     updateStats();
